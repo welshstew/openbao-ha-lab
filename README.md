@@ -17,6 +17,11 @@ holds the active pod.
                                      database bao (data + HA lock)
 ```
 
+**Interactive figure:** [a site outage and recovery](https://welshstew.github.io/openbao-ha-lab/figure/site-outage-light.html)
+(`docs/figure/`), showing the racks, the Postgres lock and the load balancer through the
+timings below. Rebuild with `node docs/figure/build.mjs` (and `--light`); it needs the
+[anatomy](https://github.com/wheresryan22/anatomy) skill installed in `.claude/skills/anatomy`.
+
 ## Use
 
 ```sh

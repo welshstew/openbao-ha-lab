@@ -32,12 +32,14 @@ server:
       readOnly: true
   service:
     type: NodePort
-    nodePort: 30201         # this site's pods (the load balancer's target)
-    activeNodePort: 30200   # the active pod, if it's on this site (not published)
+    nodePort: 30201         # this site's pods, active or standby (published for poking at)
+    activeNodePort: 30200   # the active pod, while it's on this site (the load balancer's target)
   ha:
     enabled: true
-    # Advertise the pod IP, not the chart's cluster-internal DNS name, so pods on the other
-    # site can reach the active pod (the sites' pod networks are routed to each other).
+    # Advertise the pod IP, not the chart's DNS name. The pods have the same names on both
+    # sites, so "openbao-0.openbao-internal" from site a's active pod would lead site b's
+    # standbys to their own openbao-0. A pod IP from the other site is simply unreachable (the
+    # sites are isolated), and the load balancer never sends traffic there.
     # api_addr is already the pod IP by default.
     clusterAddr: "https://$(POD_IP):8201"
     replicas: 3

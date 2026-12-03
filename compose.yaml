@@ -1,5 +1,6 @@
-# OpenBao HA lab: one six-pod OpenBao cluster spread over two k3s clusters ("sites" a and b),
-# its storage one Postgres, and an HAProxy in front that sends traffic to one site at a time.
+# OpenBao HA lab: one six-pod OpenBao cluster spread over two k3s clusters ("sites" a and b)
+# whose pods can't reach each other, its storage one Postgres, and an HAProxy in front that
+# sends traffic to whichever site holds the active pod.
 # Driven by ./lab.sh; see README.md.
 name: openbao-ha-lab
 
@@ -7,9 +8,6 @@ x-k3s: &k3s
   image: docker.io/rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332
   privileged: true
   tmpfs: [/run, /var/run]
-  # A route to the other site's pod network, then k3s. With it, a pod on one site reaches a pod
-  # on the other by its IP: a flat network, as Cilium ClusterMesh or Submariner would give.
-  entrypoint: ["/bin/sh", "-ec", 'ip route replace "$$PEER_PODS" via "$$PEER_NODE"; exec /bin/k3s "$$@"', "k3s"]
   healthcheck:
     test: ["CMD", "kubectl", "get", "--raw", "/readyz"]
     interval: 5s
@@ -40,10 +38,10 @@ services:
   k3s-a:
     <<: *k3s
     hostname: k3s-a
+    # Separate pod ranges, though nothing routes between them: a pod IP tells you the site
     command: [server, --tls-san=k3s-a, --cluster-cidr=10.42.0.0/16, --service-cidr=10.43.0.0/16,
               "--disable=traefik,servicelb,metrics-server,local-storage",
               --write-kubeconfig-mode=644, --write-kubeconfig=/out/kubeconfig.yaml]
-    environment: {PEER_PODS: 10.44.0.0/16, PEER_NODE: 10.89.60.12}
     volumes: [./kube/a:/out:Z, k3s-a:/var/lib/rancher/k3s]
     ports:
       - "127.0.0.1:16443:6443"   # Kubernetes API
@@ -57,7 +55,6 @@ services:
     command: [server, --tls-san=k3s-b, --cluster-cidr=10.44.0.0/16, --service-cidr=10.45.0.0/16,
               "--disable=traefik,servicelb,metrics-server,local-storage",
               --write-kubeconfig-mode=644, --write-kubeconfig=/out/kubeconfig.yaml]
-    environment: {PEER_PODS: 10.42.0.0/16, PEER_NODE: 10.89.60.11}
     volumes: [./kube/b:/out:Z, k3s-b:/var/lib/rancher/k3s]
     ports:
       - "127.0.0.1:26443:6443"
@@ -65,8 +62,8 @@ services:
     networks:
       lab: {ipv4_address: 10.89.60.12}
 
-  # The load balancer: one site at a time, the other a backup server. ./lab.sh lb a|b picks the
-  # site and writes lb/haproxy.cfg.
+  # The load balancer: an ordered list of the two sites' active-pod NodePorts. ./lab.sh lb a|b
+  # picks which site comes first and writes lb/haproxy.cfg.
   lb:
     image: docker.io/library/haproxy:3.2-alpine@sha256:6e68cf7542cc9e23f052ce6bf95af9d3373685fe1f766caa58a6620188f34099
     volumes: ["./lb:/usr/local/etc/haproxy:ro,Z"]

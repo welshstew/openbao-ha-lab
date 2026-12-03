@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# OpenBao HA lab: one OpenBao cluster, three pods on each of two k3s clusters (sites a and b),
-# storage in one Postgres, and a load balancer that sends traffic to one site at a time.
+# OpenBao HA lab: one OpenBao cluster, three pods on each of two isolated k3s clusters (sites a
+# and b), storage in one Postgres, and a load balancer that follows the active pod's site.
 #
 #   ./lab.sh up              start everything, install OpenBao on both sites, initialise once
 #   ./lab.sh status          pods per site, the active pod, where the load balancer points
 #   ./lab.sh failover        kill the active pod (no grace period) and time the takeover
 #   ./lab.sh site down a     stop site a's k3s cluster outright (a site outage); "up" brings it back
-#   ./lab.sh lb a|b          send the load balancer to site a or b (the other is its backup)
+#   ./lab.sh lb a|b          put site a or b first in the load balancer's list
 #   ./lab.sh bao …           the bao CLI in a pod, as root (token from secrets/init.json)
 #   ./lab.sh kubectl a …     kubectl against site a
 #   ./lab.sh down            stop (keeps the data)
@@ -70,17 +70,19 @@ frontend openbao
   bind :8200
   default_backend sites
 
-# Any unsealed pod answers 200 here, active or standby: a standby serves reads and forwards
-# writes to the active pod, whichever site it's on. A site whose cluster is down, or whose pods
-# are all sealed, fails the check, and traffic moves to the backup.
+# An ordered list: the primary site first, the other as backup. Each site's target is its
+# openbao-active NodePort, which only has an endpoint while the active pod is on that site,
+# and the check passes only for the active pod (a standby answers 429). So traffic goes to
+# whichever site holds the lock, the primary if both somehow pass. Pods never need to reach
+# the other site.
 backend sites
-  option httpchk GET /v1/sys/health?standbyok=true
+  option httpchk GET /v1/sys/health
   http-check expect status 200
   default-server inter 2s fall 2 rise 2
 EOF
     for c in a b; do
       flag=""; [ "$c" = "$p" ] || flag=" backup"
-      echo "  server site-$c $(node_ip "$c"):30201 check$flag"
+      echo "  server site-$c $(node_ip "$c"):30200 check$flag"
     done
     cat <<'EOF'
 

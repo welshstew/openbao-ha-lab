@@ -7,6 +7,9 @@
 #   ./lab.sh failover        kill the active pod (no grace period) and time the takeover
 #   ./lab.sh site down a     stop site a's k3s cluster outright (a site outage); "up" brings it back
 #   ./lab.sh lb a|b          put site a or b first in the load balancer's list
+#   ./lab.sh auth            Kubernetes auth per site (auth/setup.sh)
+#   ./lab.sh workload        the demo secret reader on each site (workload/deploy.sh)
+#   ./lab.sh logs a          follow site a's reader
 #   ./lab.sh bao …           the bao CLI in a pod, as root (token from secrets/init.json)
 #   ./lab.sh kubectl a …     kubectl against site a
 #   ./lab.sh down            stop (keeps the data)
@@ -207,6 +210,9 @@ case "${1:-}" in
   lb)
     c=${2:?which site: a or b}; [ "$c" = a ] || [ "$c" = b ] || { echo "a or b" >&2; exit 1; }
     lb_config "$c"; compose restart lb >/dev/null 2>&1; sleep 3; status ;;
+  auth) shift; auth/setup.sh "$@" ;;
+  workload) shift; workload/deploy.sh "$@" ;;
+  logs) c=${2:?a or b}; kc "$c" -n demo logs -f deploy/secret-reader ;;
   kubectl) c=${2:?a or b}; shift 2; kc "$c" "$@" ;;
   bao)
     shift
@@ -215,5 +221,5 @@ case "${1:-}" in
     kc "$c" -n openbao exec -i openbao-0 -- env BAO_TOKEN="$tok" BAO_ADDR=http://127.0.0.1:8200 bao "$@" ;;
   down) compose down ;;
   destroy) compose down -v; rm -rf kube secrets lb ;;
-  *) sed -n '2,14p' "$0"; exit 1 ;;
+  *) sed -n '2,17p' "$0"; exit 1 ;;
 esac

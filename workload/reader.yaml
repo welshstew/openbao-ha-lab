@@ -1,0 +1,94 @@
+# The demo workload, one per site (workload/deploy.sh fills in __SITE__). Every few seconds it
+# reads lab/demo/config from OpenBao through the load balancer, logging in with its own service
+# account token at auth/kubernetes-__SITE__. Logs: ./lab.sh logs __SITE__
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: secret-reader
+  namespace: demo
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: secret-reader
+  namespace: demo
+data:
+  reader.sh: |
+    #!/bin/sh
+    # Read $SECRET every $INTERVAL seconds. Log in with this pod's service account token
+    # when there's no OpenBao token yet, or the one we have stops working.
+    jwt=/var/run/secrets/kubernetes.io/serviceaccount/token
+    log() { echo "$(date -u +%H:%M:%S) site=$SITE $*"; }
+    why() {  # the useful part of a bao error: the HTTP code, or the connection problem
+      echo "$1" | grep -m1 -oE 'Code: [0-9]+|connection refused|Client.Timeout|no route to host|permission denied' \
+        || echo "$1" | grep -v '^\s*$' | head -1
+    }
+    token=""
+    while :; do
+      if [ -z "$token" ]; then
+        if out=$(bao write -field=token "auth/$AUTH_MOUNT/login" role="$ROLE" jwt=@"$jwt" 2>&1); then
+          token=$out; log "logged in at auth/$AUTH_MOUNT"
+        else
+          log "login failed: $(why "$out")"
+        fi
+      fi
+      if [ -n "$token" ]; then
+        if out=$(BAO_TOKEN=$token bao kv get -mount=lab -field=message "$SECRET" 2>&1); then
+          log "read $SECRET: message=\"$out\""
+        else
+          log "read failed: $(why "$out")"
+          case "$out" in *"permission denied"*|*"403"*) token="" ;; esac   # expired: log in again
+        fi
+      fi
+      sleep "$INTERVAL"
+    done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: secret-reader
+  namespace: demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: secret-reader}
+  template:
+    metadata:
+      labels: {app: secret-reader}
+    spec:
+      serviceAccountName: secret-reader
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: reader
+          # The OpenBao image, for its bao CLI (already on both nodes)
+          image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+          command: ["/bin/sh", "/script/reader.sh"]
+          env:
+            - {name: BAO_ADDR, value: "http://10.89.60.20:8200"}   # the load balancer, on the lab network
+            - {name: BAO_CLIENT_TIMEOUT, value: "5s"}
+            - {name: BAO_MAX_RETRIES, value: "0"}                  # log each failure; the loop retries
+            - {name: AUTH_MOUNT, value: "kubernetes-__SITE__"}
+            - {name: ROLE, value: secret-reader}
+            - {name: SECRET, value: demo/config}
+            - {name: SITE, value: "__SITE__"}
+            - {name: INTERVAL, value: "5"}
+          volumeMounts:
+            - {name: script, mountPath: /script, readOnly: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {memory: 16Mi, cpu: 10m}
+            limits: {memory: 64Mi}
+      volumes:
+        - name: script
+          configMap: {name: secret-reader}

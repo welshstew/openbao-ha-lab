@@ -26,6 +26,9 @@ holds the active pod.
 ./lab.sh site down a     # stop site a's k3s outright (a site outage)
 ./lab.sh site up a       # bring it back
 ./lab.sh lb b            # put site b first in the load balancer's list
+./lab.sh auth            # Kubernetes auth for each site (auth/setup.sh)
+./lab.sh workload        # the demo secret reader on each site (workload/deploy.sh)
+./lab.sh logs a          # follow site a's reader
 ./lab.sh bao kv list lab # the bao CLI in a pod, as root
 ./lab.sh kubectl b -n openbao get pods
 ./lab.sh down            # stop (data kept)
@@ -49,6 +52,63 @@ holds the active pod.
 - **A site's own port (`:8221`/`:8231`)** answers properly only while that site holds the
   active pod. Otherwise its standbys answer `307`, redirecting to a pod on the other site
   that's out of reach.
+
+## Kubernetes auth and the demo reader
+
+Each site runs a small workload, `demo/secret-reader`. Every 5 seconds it reads
+`lab/demo/config` from OpenBao **through the load balancer** (`BAO_ADDR=http://10.89.60.20:8200`,
+HAProxy's address on the lab network) and logs the result. It logs in with its own Kubernetes
+service account token, at its own site's auth mount.
+
+```sh
+./lab.sh auth        # once, after up (safe to rerun)
+./lab.sh workload    # deploy the reader to both sites
+./lab.sh logs a      # 20:12:35 site=a logged in at auth/kubernetes-a
+                     # 20:12:35 site=a read demo/config: message="hello from openbao"
+```
+
+**What `auth/setup.sh` sets up:**
+
+| | Site a | Site b |
+|---|---|---|
+| Auth mount | `kubernetes-a` | `kubernetes-b` |
+| Kubernetes API OpenBao calls | `https://10.89.60.11:6443` | `https://10.89.60.12:6443` |
+| Token reviewer | service account `openbao-auth/openbao-auth`, with `system:auth-delegator` and a long-lived token Secret (`auth/reviewer.yaml`) | the same, on site b |
+| Role `secret-reader` | service account `secret-reader` in namespace `demo` → policy `demo-reader`, token TTL 5 min | the same |
+
+It also creates, once for the whole cluster, the KV v2 mount `lab`, the policy `demo-reader`
+(read `lab/data/demo/*`), and the secret `lab/demo/config`.
+
+**Why a mount per site:**
+- Each cluster has its own service account token issuer and CA, so OpenBao needs one auth
+  config per cluster. A workload names its site's mount when it logs in.
+- OpenBao checks a login by calling that cluster's TokenReview API. That call comes from the
+  **active** pod, which may be on the other site. So each mount points at its cluster's API by
+  the node's address on the lab network, which both sites' pods can reach, and uses a reviewer
+  token of its own. The active pod's own service account token is valid only on its own
+  cluster.
+- The sites' *pods* still can't reach each other. Only the Kubernetes APIs, Postgres and the
+  load balancer are reachable from both.
+
+**To do the same by hand** for another cluster `c`, with the bao CLI pointed at the load
+balancer as root:
+
+```sh
+kubectl apply -f auth/reviewer.yaml
+JWT=$(kubectl -n openbao-auth get secret openbao-auth-token -o jsonpath='{.data.token}' | base64 -d)
+kubectl -n openbao-auth get secret openbao-auth-token -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
+bao auth enable -path=kubernetes-c kubernetes
+bao write auth/kubernetes-c/config kubernetes_host=https://<node address>:6443 \
+    kubernetes_ca_cert=@ca.crt token_reviewer_jwt="$JWT"
+bao write auth/kubernetes-c/role/secret-reader bound_service_account_names=secret-reader \
+    bound_service_account_namespaces=demo token_policies=demo-reader token_ttl=5m
+```
+
+**The reader** (`workload/reader.yaml`) uses the OpenBao image for its `bao` CLI:
+- It logs in with `bao write auth/kubernetes-<site>/login role=secret-reader jwt=@<service
+  account token>` and keeps the OpenBao token.
+- It logs in again when a read is refused (`403`), for example once the token has expired.
+- On any other failure it logs the reason and tries again 5 seconds later.
 
 ## How it's built
 
@@ -87,6 +147,12 @@ Writes through the load balancer, once a second, with the sites isolated:
   pod active.
 - **Stopping the whole site** holding the active pod (b): writes worked again at **19 s**,
   with a site a pod active.
+- **The readers during a failover** (active pod killed): both sites' readers failed for about
+  15 s (`503` from HAProxy), then read again. They didn't need to log in again: OpenBao tokens
+  are stored in Postgres, so they outlive the active pod.
+- **The readers during a site outage** (site b stopped, holding the active pod): site a's
+  reader saw one timeout and one `503`, then read again about 15 s after the outage. Site b's
+  reader went down with its site. When site b came back, it logged in again and carried on.
 - **Recovery:** `site up b` brought site b back. Its pods unsealed themselves and waited as
   standbys.
 - **Takeaways:**

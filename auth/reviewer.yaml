@@ -1,0 +1,37 @@
+# Applied to each site by auth/setup.sh. OpenBao's Kubernetes auth checks a workload's service
+# account token by calling this cluster's TokenReview API, and needs a token of its own to do
+# that: the "openbao-auth" service account, allowed to review tokens (system:auth-delegator),
+# with a long-lived token in a Secret. OpenBao's active pod can be on either site, so it can't
+# use its own pod's token: that's only valid on its own cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openbao-auth
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openbao-auth
+  namespace: openbao-auth
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: openbao-auth-token
+  namespace: openbao-auth
+  annotations:
+    kubernetes.io/service-account.name: openbao-auth
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openbao-auth-tokenreview
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: openbao-auth
+    namespace: openbao-auth

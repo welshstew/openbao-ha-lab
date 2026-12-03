@@ -1,0 +1,66 @@
+# OpenBao chart values for both sites (lab.sh installs it on each k3s cluster as release
+# "openbao" in namespace "openbao"). Three pods per site, six in all, one OpenBao cluster: they
+# share one Postgres database and one seal key. The active pod holds the lock in
+# openbao_ha_locks; standbys serve reads (OpenBao 2.7+) and forward writes to it.
+global:
+  enabled: true
+injector:
+  enabled: false
+server:
+  image:
+    tag: "2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
+  # One node per cluster: allow all three pods on it (the chart's default wants a node each)
+  affinity: ""
+  dataStorage:
+    enabled: false          # storage is Postgres: no volumes
+  auditStorage:
+    enabled: false
+  resources:
+    requests: {memory: 64Mi, cpu: 50m}
+    limits: {memory: 256Mi}
+  # The Postgres URL (lab.sh puts it in the openbao-pg secret) and the static seal key
+  extraSecretEnvironmentVars:
+    - envName: BAO_PG_CONNECTION_URL
+      secretName: openbao-pg
+      secretKey: url
+  volumes:
+    - name: seal
+      secret: {secretName: openbao-seal, defaultMode: 0400}
+  volumeMounts:
+    - name: seal
+      mountPath: /openbao/seal
+      readOnly: true
+  service:
+    type: NodePort
+    nodePort: 30201         # this site's pods (the load balancer's target)
+    activeNodePort: 30200   # the active pod, if it's on this site (not published)
+  ha:
+    enabled: true
+    # Advertise the pod IP, not the chart's cluster-internal DNS name, so pods on the other
+    # site can reach the active pod (the sites' pod networks are routed to each other).
+    # api_addr is already the pod IP by default.
+    clusterAddr: "https://$(POD_IP):8201"
+    replicas: 3
+    raft:
+      enabled: false
+    config: |
+      ui = true
+
+      listener "tcp" {
+        tls_disable     = 1
+        address         = "[::]:8200"
+        cluster_address = "[::]:8201"
+      }
+
+      storage "postgresql" {
+        # connection_url from BAO_PG_CONNECTION_URL
+        ha_enabled          = "true"
+        max_connect_retries = 0   # wait for Postgres however long it takes
+      }
+
+      seal "static" {
+        current_key_id = "lab-1"
+        current_key    = "file:///openbao/seal/key"
+      }
+
+      service_registration "kubernetes" {}

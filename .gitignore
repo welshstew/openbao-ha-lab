@@ -2,3 +2,5 @@ kube/
 secrets/
 helm/*.tgz
 lb/
+.agents/
+skills-lock.json

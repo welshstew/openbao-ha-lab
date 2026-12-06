@@ -1,0 +1,13 @@
+# The demo reader for OpenShift. The same script as workload/reader.yaml; the differences are
+# https through the load balancer's name, the CA from OpenShift's trusted bundle, and no fixed
+# UID (restricted-v2 assigns one). The ConfigMap's name carries a hash of the script, so a
+# changed script restarts the pod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: demo
+resources:
+  - reader.yaml
+configMapGenerator:
+  - name: secret-reader
+    files:
+      - reader.sh

@@ -1,0 +1,25 @@
+# Wave 2: the demo reader, logging in at auth/kubernetes-a. It needs auth/setup.sh run first
+# (an OpenBao step, not a Kubernetes one); until then it logs "login failed" and retries.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: demo-reader
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/welshstew/openbao-ha-lab.git
+    targetRevision: main
+    path: openshift/manifests/demo-reader/site-a
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: demo
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [RespectIgnoreDifferences=true]
+  ignoreDifferences:
+    - kind: ConfigMap
+      name: trusted-ca
+      jsonPointers: [/data]   # OpenShift injects the CA bundle; don't fight it

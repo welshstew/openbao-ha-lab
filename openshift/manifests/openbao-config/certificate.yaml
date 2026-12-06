@@ -1,0 +1,20 @@
+# The pods' certificate, in Secret openbao-tls (tls.crt, tls.key, ca.crt). Both sites issue it
+# from the same CA, so clients trust one CA whichever site answers. The ClusterIssuer is yours
+# to provide: one backed by your internal CA puts ca.crt in the Secret.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: openbao-tls
+  namespace: openbao
+spec:
+  secretName: openbao-tls
+  issuerRef:
+    kind: ClusterIssuer
+    name: openbao-ca   # placeholder
+  dnsNames:
+    - openbao.example.com   # the Route host and the load balancer's name
+    - localhost             # the bao CLI inside the pod
+  ipAddresses:
+    - 127.0.0.1
+  duration: 2160h
+  renewBefore: 360h

@@ -1,0 +1,29 @@
+# Wave 1: the OpenBao chart from its Helm repository, with this repo's values files
+# (helm/values.yaml, then helm/values-openshift.yaml). The chart creates the Route.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false   # never removed by Argo CD (docs/openshift.md)
+spec:
+  project: default
+  sources:
+    - repoURL: https://openbao.github.io/openbao-helm
+      chart: openbao
+      targetRevision: 0.30.8
+      helm:
+        releaseName: openbao
+        valueFiles:
+          - $values/helm/values.yaml
+          - $values/helm/values-openshift.yaml
+    - repoURL: https://github.com/welshstew/openbao-ha-lab.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openbao
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

@@ -1,0 +1,28 @@
+# Wave 0: what has to exist before the chart: the openbao namespace, the pods' TLS certificate
+# (cert-manager), and the token reviewer for Kubernetes auth (auth/reviewer.yaml, used as is).
+# Not here: the Secrets openbao-seal and openbao-pg. Create them by hand or with External
+# Secrets from a store other than OpenBao (docs/openshift.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao-config
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false   # never removed by Argo CD (docs/openshift.md)
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/welshstew/openbao-ha-lab.git
+      targetRevision: main
+      path: openshift/manifests/openbao-config
+    - repoURL: https://github.com/welshstew/openbao-ha-lab.git
+      targetRevision: main
+      path: auth
+      directory:
+        include: reviewer.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openbao
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

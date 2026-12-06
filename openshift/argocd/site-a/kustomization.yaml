@@ -1,0 +1,6 @@
+# Site a's applications: the two shared ones, and its own demo reader.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../common
+  - demo-reader.yaml

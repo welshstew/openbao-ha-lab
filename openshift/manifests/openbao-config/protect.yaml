@@ -1,0 +1,49 @@
+# Refuses a DELETE of the objects that would take down a site or lose data, from anyone,
+# Argo CD included, unless they're in the group openbao-breakglass. It guards against
+# accidents, not a cluster admin who means it: they can remove the policy.
+# Needs ValidatingAdmissionPolicy (admissionregistration.k8s.io/v1): Kubernetes 1.30,
+# OpenShift 4.17 or later.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: openbao-protect
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["*"], operations: [DELETE], resources: [namespaces, secrets]}
+      - {apiGroups: [apps], apiVersions: ["*"], operations: [DELETE], resources: [statefulsets]}
+      - {apiGroups: [route.openshift.io], apiVersions: ["*"], operations: [DELETE], resources: [routes]}
+      - {apiGroups: [argoproj.io], apiVersions: ["*"], operations: [DELETE], resources: [applications]}
+  variables:
+    - name: key   # resource/namespace/name; a Namespace has no namespace of its own
+      expression: >-
+        request.resource.resource + '/' + oldObject.metadata.?namespace.orValue('') + '/' + oldObject.metadata.name
+  validations:
+    - expression: >-
+        !(variables.key in [
+          'namespaces//openbao',
+          'secrets/openbao/openbao-seal',
+          'secrets/openbao/openbao-pg',
+          'statefulsets/openbao/openbao',
+          'routes/openbao/openbao',
+          'applications/openshift-gitops/openbao-lab',
+          'applications/openshift-gitops/openbao-config',
+          'applications/openshift-gitops/openbao'
+        ]) || request.userInfo.groups.exists(g, g == 'openbao-breakglass')
+      messageExpression: >-
+        'openbao-protect: ' + variables.key + ' is protected. To delete it on purpose, add yourself
+        to the group openbao-breakglass first (docs/openshift.md).'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openbao-protect
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+spec:
+  policyName: openbao-protect
+  validationActions: [Deny]

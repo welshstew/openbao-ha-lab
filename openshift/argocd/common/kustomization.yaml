@@ -1,0 +1,6 @@
+# The applications both sites run the same way.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - openbao-config.yaml
+  - openbao.yaml

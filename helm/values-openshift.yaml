@@ -1,0 +1,57 @@
+# OpenShift overrides, applied on top of helm/values.yaml (docs/openshift.md). Each site is an
+# OpenShift cluster with a passthrough Route to openbao-active, and TLS ends at the pods.
+global:
+  openshift: true      # turns on the Route; drops the fixed UID/GID so restricted-v2 SCC assigns them
+  tlsDisable: false    # probes and the in-pod CLI use https
+server:
+  # Argo CD applies changes but never deletes pods, so OnDelete (the chart's default, which lab.sh
+  # works around) would leave old pods running. With RollingUpdate a change restarts the pods
+  # one by one; if the active pod restarts, a standby takes the lock.
+  updateStrategyType: RollingUpdate
+  # Argo CD never deletes these, even when the application is deleted with cascade or they
+  # leave git (docs/openshift.md, "Protecting the install").
+  statefulSet:
+    annotations:
+      argocd.argoproj.io/sync-options: Delete=false,Prune=false
+  service:
+    type: ClusterIP    # no NodePorts: traffic comes in through the router
+  route:
+    enabled: true
+    host: openbao.example.com   # the same name on both sites: the name clients use
+    annotations:
+      argocd.argoproj.io/sync-options: Delete=false,Prune=false
+    # activeService: true and tls.termination: passthrough are the chart's defaults
+  extraEnvironmentVars:
+    BAO_CACERT: /openbao/tls/ca.crt
+  volumes:
+    - name: seal
+      secret: {secretName: openbao-seal, defaultMode: 0440}   # group-readable: the UID is random
+    - name: tls
+      secret: {secretName: openbao-tls, defaultMode: 0440}    # from cert-manager (openshift/manifests/openbao-config)
+  volumeMounts:
+    - {name: seal, mountPath: /openbao/seal, readOnly: true}
+    - {name: tls, mountPath: /openbao/tls, readOnly: true}
+  ha:
+    config: |
+      ui = true
+      api_addr = "https://openbao.example.com"
+
+      listener "tcp" {
+        address         = "[::]:8200"
+        cluster_address = "[::]:8201"
+        tls_cert_file   = "/openbao/tls/tls.crt"
+        tls_key_file    = "/openbao/tls/tls.key"
+      }
+
+      storage "postgresql" {
+        # connection_url from BAO_PG_CONNECTION_URL (sslmode=verify-full)
+        ha_enabled          = "true"
+        max_connect_retries = 0
+      }
+
+      seal "static" {
+        current_key_id = "lab-1"
+        current_key    = "file:///openbao/seal/key"
+      }
+
+      service_registration "kubernetes" {}

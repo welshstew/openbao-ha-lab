@@ -1,0 +1,18 @@
+# Apply once, by hand, on site a's cluster: oc apply -f openshift/argocd/root-site-a.yaml
+# The root application (app of apps): it creates the applications in openshift/argocd/site-a.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao-lab
+  namespace: openshift-gitops
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/welshstew/openbao-ha-lab.git
+    targetRevision: main
+    path: openshift/argocd/site-a
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openshift-gitops
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

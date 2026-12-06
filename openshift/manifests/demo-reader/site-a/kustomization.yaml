@@ -1,0 +1,20 @@
+# Site a's reader: logs in at its own site's auth mount.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+patches:
+  - target: {kind: Deployment, name: secret-reader}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: secret-reader
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reader
+                env:
+                  - {name: AUTH_MOUNT, value: kubernetes-a}
+                  - {name: SITE, value: "a"}

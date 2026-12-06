@@ -1,0 +1,8 @@
+# Deleting this namespace would take the seal key Secret with it, so Argo CD never deletes or
+# prunes it, and the openbao-protect policy refuses a delete (docs/openshift.md).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openbao
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
